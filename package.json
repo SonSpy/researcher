@@ -34,6 +34,7 @@
     "@crawlee/memory-storage": "^3.14.1",
     "@crawlee/types": "^3.14.1",
     "@google/genai": "^1.13.0",
+    "@google/generative-ai": "^0.24.1",
     "@modelcontextprotocol/sdk": "^1.17.2",
     "@tavily/core": "^0.5.10",
     "ai": "^5.0.10",

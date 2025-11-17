@@ -1,3 +1,4 @@
+
 import { compact, escape as lodashEscape } from 'lodash-es';
 import { LRUCache } from 'lru-cache';
 import pLimit from 'p-limit'; // Concurrency limiter
@@ -11,7 +12,6 @@ import { extractJsonFromText, isValidJSON, safeParseJSON, stringifyJSON } from '
 import { sanitizeReportContent } from './utils/sanitize.js';
 
 const output = new OutputManager();
-
 
 // Rename your local type to avoid conflict
 export interface ResearchResult {
@@ -61,11 +61,8 @@ const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash"; // Default 
 const CONCURRENCY_LIMIT = parseInt(process.env.CONCURRENCY_LIMIT || "5", 10); // Default to 5
 
 if (!GEMINI_API_KEY) {
-
-
   throw new Error('GEMINI_API_KEY environment variable is not set');
 }
-
 
 const ConcurrencyLimit = CONCURRENCY_LIMIT;
 
@@ -73,7 +70,6 @@ const ConcurrencyLimit = CONCURRENCY_LIMIT;
 const SerpQuerySchema = z.object({
   query: z.string(),
   researchGoal: z.string(),
-
 });
 
 type SerpQuery = { query: string; researchGoal: string; };
@@ -87,7 +83,6 @@ const serpQueryCache = new LRUCache<string, SerpQuery[]>({
 
 // Create LRU cache for final reports
 const reportCache = new LRUCache<string, { __returned: string; __abortController: AbortController; __staleWhileFetching: undefined }>({ // Cache stores report strings
-
   max: 20, // Adjust max size as needed
 });
 
@@ -105,11 +100,9 @@ function cacheSearchResults(query: string, results: unknown) {
   const minifiedResultsJson = stringifyJSON(results); // Minified for efficient storage
 
   if (minifiedResultsJson) {
-    // ... code to store minifiedResultsJson in your cache (e.g., LRUCache) ...
     output.log(`Cached results for query: "${query}" (JSON length: ${minifiedResultsJson.length})`);
   } else {
     output.log("Error stringifying search results for caching.");
-    // Handle caching error
   }
 }
 
@@ -131,12 +124,9 @@ async function generateSerpQueries({
   breadth?: number;
 }): Promise<SerpQuery[]> {
   try {
-    // 1. Create a cache key
     let cacheKey: string;
     try {
       const keyObject: Record<string, unknown> = { rawQuery, numQueries, researchGoal, initialQuery, depth, breadth };
-
-      // Omit default values from the cache key
       if (numQueries === DEFAULT_NUM_QUERIES) {
         delete keyObject.numQueries;
       }
@@ -145,25 +135,21 @@ async function generateSerpQueries({
       }
       if (initialQuery === rawQuery) {
         delete keyObject.initialQuery;
-      } // Assuming initialQuery defaults to rawQuery
+      }
       if (depth === 1) {
         delete keyObject.depth;
       }
       if (breadth === 1) {
         delete keyObject.breadth;
       }
-
-      // Hash the learnings array (example using a simple hash function)
       const learningsHash = learnings.length > 0 ? String(learnings.reduce((acc, val) => acc + val.charCodeAt(0), 0)) : '';
       keyObject.learningsHash = learningsHash;
-
       cacheKey = JSON.stringify(keyObject);
     } catch (e) {
       output.log("Error creating cache key:", { error: e instanceof Error ? e.message : 'Unknown error' });
-      cacheKey = rawQuery; // Fallback to a simple key
+      cacheKey = rawQuery;
     }
 
-    // 2. Check if the result is in the cache
     try {
       const cachedResult = serpQueryCache.get(cacheKey);
       if (cachedResult) {
@@ -232,8 +218,6 @@ async function generateSerpQueries({
       serpQueries = [];
     }
 
-    // 4. Store the result in the cache
-    // Also persist a minified copy via cacheSearchResults for observability
     try {
       cacheSearchResults(rawQuery, serpQueries);
     } catch (e) {
@@ -254,19 +238,13 @@ async function generateSerpQueries({
   }
 }
 
-
-
 const createResearchSplitter = () => {
   return new RecursiveCharacterTextSplitter({
     chunkSize: 140,
     chunkOverlap: 20,
     separators: ['\n\n', '\n', ' ']
   });
-
 };
-
-
-
 
 async function processSerpResult({
   query,
@@ -283,11 +261,9 @@ async function processSerpResult({
   const urls = compact(result.data.map(item => item.url));
   output.log(`Ran ${query}, found ${contents.length} contents and ${urls.length} URLs:`, { urls });
 
-  // Use provider-approved text splitter
   const splitter = createResearchSplitter();
   let chunks: string[] = [];
 
-  // Add proper error handling for splitter failures
   try {
     chunks = await splitter.splitText(resolvedContents.join("\n\n"));
   } catch (error) {
@@ -296,9 +272,6 @@ async function processSerpResult({
 
   }
 
-
-
-  // Process each chunk with the LLM (batched)
   const firstUrl = result?.data?.[0]?.url;
   let derivedTitle = 'No Title';
   if (typeof firstUrl === 'string') {
@@ -320,14 +293,17 @@ async function processSerpResult({
   const learnings: string[] = [];
   for (const br of batchResults) {
     const text = await br.response.text();
-    const parsedResult = z.object({
-      learnings: z.array(z.string()),
-      followUpQuestions: z.array(z.string()),
-    }).safeParse(JSON.parse(text));
-    if (parsedResult.success) {
-
-      learnings.push(...(parsedResult.data.learnings ?? []));
-
+    try {
+      const parsed = JSON.parse(text);
+      const parsedResult = z.object({
+        learnings: z.array(z.string()),
+        followUpQuestions: z.array(z.string()),
+      }).safeParse(parsed);
+      if (parsedResult.success) {
+        learnings.push(...(parsedResult.data.learnings ?? []));
+      }
+    } catch (e) {
+      output.log("Error parsing learning batch result:", { error: e instanceof Error ? e.message : String(e) });
     }
   }
 
@@ -351,7 +327,6 @@ async function generateOutline(prompt: string, learnings: string[]): Promise<str
   }
 }
 
-// New helper function to write a report from the generated outline and learnings (schema-based)
 async function writeReportFromOutline(outline: string, learnings: string[]): Promise<string> {
   const cleanOutline = sanitizeReportContent(outline);
   const cleanLearnings = learnings.map(sanitizeReportContent);
@@ -372,7 +347,6 @@ async function writeReportFromOutline(outline: string, learnings: string[]): Pro
   }
 }
 
-// New helper function to generate a summary from the learnings (schema-based)
 async function generateSummary(learnings: string[]): Promise<string> {
   try {
     const { SummaryJsonSchema: schema } = await import('./types.js');
@@ -389,7 +363,6 @@ async function generateSummary(learnings: string[]): Promise<string> {
   }
 }
 
-// New helper function to generate a title from the prompt and learnings
 async function generateTitle(prompt: string, learnings: string[]): Promise<string> {
   try {
     const { TitleJsonSchema: schema } = await import('./types.js');
@@ -434,7 +407,6 @@ async function deepResearch({
 }: DeepResearchOptions): Promise<ResearchResult> {
   let visitedUrls = [...initialVisitedUrls];
   let learnings = [...initialLearnings];
-  // Initialize progress object
   let progress: ResearchProgress = {
     currentDepth: depth,
     totalDepth: depth,
@@ -472,7 +444,7 @@ async function deepResearch({
     try {
       output.log(`Generating Gemini prompt for query: ${serpQuery.query}...`);
       const prompt = generateGeminiPrompt({ query: serpQuery.query, researchGoal: serpQuery.researchGoal, learnings });
-      output.log(`Gemini Prompt: ${prompt.substring(0, 200)}...`); // Log first 200 chars of prompt
+      output.log(`Gemini Prompt: ${prompt.substring(0, 200)}...`);
       const geminiResponseText = await callGeminiProConfigurable(prompt, { tools: [{ googleSearch: {} }] });
       const geminiResult = await processGeminiResponse(geminiResponseText);
       newLearnings = geminiResult.learnings;
@@ -480,7 +452,6 @@ async function deepResearch({
 
       if (visitedUrls.includes(serpQuery.query)) {
         output.log(`Already visited URL for query: ${serpQuery.query}, skipping.`);
-
         return {
           analysis: '',
           content: '',
@@ -491,14 +462,12 @@ async function deepResearch({
           learnings: [],
           visitedUrls: [],
           firecrawlResults: { metadata: {} } as SearchResponse
-        }; // Return empty result to avoid affecting overall learnings
+        };
       }
 
       try {
         output.log(`Firecrawl scraping for query: ${serpQuery.query}...`);
-        // Firecrawl disabled in Gemini-only mode
         const result = { data: [] };
-        // Add type assertion to result to ensure TypeScript knows the structure
         const firecrawlResult = result as { data?: Array<{ url?: string }> };
         if (!firecrawlResult || !firecrawlResult.data) {
           output.log(`Invalid Firecrawl result for query: ${serpQuery.query}`);
@@ -515,7 +484,6 @@ async function deepResearch({
           };
         }
 
-        // Collect URLs from this search, using optional chaining for safety
         newUrls = compact(firecrawlResult.data.map(item => item.url));
         const newBreadth = Math.ceil(breadth / 2);
         const newDepth = depth - 1;
@@ -526,7 +494,7 @@ async function deepResearch({
           result: { ...result, metadata: { success: true, error: '' } } as SearchResponse,
           numLearnings: 3,
         });
-        newLearnings = processResult?.learnings ?? []; // Assign to the outer variable to avoid shadowing
+        newLearnings = processResult?.learnings ?? [];
 
         const allLearnings = [...learnings, ...newLearnings];
         const allUrls = [...visitedUrls, ...newUrls];
@@ -549,10 +517,9 @@ async function deepResearch({
           if (onProgress) {
             onProgress(progress);
           }
-          // Structured local progress log as well
           logResearchProgress(progress);
 
-          const nextQuery = serpQuery.query; // Using original query for now as refinement is not implemented
+          const nextQuery = serpQuery.query;
           const deeper = await deepResearch({
             query: nextQuery,
             breadth: newBreadth,
@@ -628,7 +595,11 @@ async function deepResearch({
 
   const results = await Promise.all(promises);
 
-  visitedUrls = compact(results.flatMap((result: ProcessResult) => result?.visitedUrls));
+  visitedUrls = Array.from(new Set([
+    ...visitedUrls,
+    ...compact(results.flatMap((result: ProcessResult) => result?.visitedUrls || [])),
+    ...compact(results.flatMap((result: ProcessResult) => result?.sources || []))
+  ]));
   learnings = compact(results.flatMap((result: ProcessResult) => result?.learnings));
 
   const processedData = {
@@ -643,7 +614,6 @@ async function deepResearch({
     firecrawlResults: { metadata: { success: false, error: 'Firecrawl disabled' }, data: [] } as SearchResponse,
   };
 
-  // Firecrawl disabled in Gemini-only mode
   const firecrawlResponse = { data: [], metadata: { success: false, error: 'Firecrawl disabled' } } as SearchResponse;
 
   return {
@@ -663,21 +633,19 @@ export async function writeFinalReport({
   learnings,
   visitedUrls,
 }: WriteFinalReportParams): Promise<string> {
-  // 1. Create cache key
   let cacheKey: string;
   try {
     const keyObject: Record<string, unknown> = { prompt };
-    const learningsHash = learnings.length > 0 ? String(learnings.reduce((acc, val) => acc + val.charCodeAt(0), 0)) : ''; // Hash learnings
+    const learningsHash = learnings.length > 0 ? String(learnings.reduce((acc, val) => acc + val.charCodeAt(0), 0)) : '';
     keyObject.learningsHash = learningsHash;
-    const visitedUrlsHash = visitedUrls.length > 0 ? String(visitedUrls.reduce((acc, val) => acc + val.charCodeAt(0), 0)) : ''; // Hash visitedUrls (optional)
-    keyObject.visitedUrlsHash = visitedUrlsHash; // Include visitedUrls hash in key (optional)
+    const visitedUrlsHash = visitedUrls.length > 0 ? String(visitedUrls.reduce((acc, val) => acc + val.charCodeAt(0), 0)) : '';
+    keyObject.visitedUrlsHash = visitedUrlsHash;
     cacheKey = JSON.stringify(keyObject);
   } catch (keyError) {
     output.log("Error creating report cache key:", { error: keyError instanceof Error ? keyError.message : 'Unknown error' });
-    cacheKey = 'default-report-key'; // Fallback key
+    cacheKey = 'default-report-key';
   }
 
-  // 2. Check cache
   try {
     const cachedReport = reportCache.get(cacheKey);
     if (cachedReport) {
@@ -686,7 +654,6 @@ export async function writeFinalReport({
     }
   } catch (cacheGetError) {
     output.log("Error getting report from cache:", { error: cacheGetError instanceof Error ? cacheGetError.message : 'Unknown error' });
-    // Continue without cache if error
   }
 
   output.log("Generating outline...");
@@ -720,15 +687,15 @@ This report investigates the query: "${prompt}" using grounded web research with
 ## Body
 ${report}
 
+## References
+${visitedUrls.length ? visitedUrls.map(u => `- ${u}`).join("\n") : "No references found."}
 
 `;
 
-  
   const finalReportContent=finalReport;
 
   output.log("Final Research Report:", { finalReportContent });
 
-  // 3. Store report in cache
   try {
     reportCache.set(cacheKey, {
       __returned: finalReportContent,
@@ -762,7 +729,10 @@ export async function research(options: ResearchOptions): Promise<ResearchResult
     visitedUrls: researchResult.visitedUrls,
   });
   output.log("Final report written. Research complete.");
-  output.log(`Final Report: ${finalReport}`); // Log the final report
+  output.log(`Final Report: ${finalReport}`);
+
+  // Ensure sources are populated from visitedUrls
+  researchResult.sources = researchResult.visitedUrls ?? [];
 
   return researchResult;
 }
@@ -791,46 +761,32 @@ interface ProcessedGeminiResponse {
     citations: { reference: string; context: string }[];
 }
 
-
 async function processGeminiResponse(geminiResponseText: string): Promise<ProcessedGeminiResponse> {
   const responseData = safeParseJSON<GeminiResponse>(geminiResponseText, { items: [] });
 
   const learnings: string[] = [];
   const urls: string[] = [];
-  let sanitizedLearnings: string[] | undefined;
-  if (Array.isArray(responseData.items)) {
-    responseData.items.forEach(item => {
-      // Add strict filtering for final research content
-      if (item?.learning && typeof item.learning === 'string' &&
-          !item.learning.includes('INTERNAL PROCESS:') &&
-          !item.learning.startsWith('OUTLINE:') &&
-          !item.learning.match(/^Step \d+:/)) {
-        learnings.push(item.learning.trim());
-      }
-      if (item?.learnings && item.learnings.length > 0) {
-        learnings.push(...item.learnings);
-      }
-      // Keep URL extraction as-is
-      if (item?.url && typeof item.url === 'string') {
-        urls.push(item.url.trim());
-      }
-    });
 
-    // Add final sanitization before return
-    sanitizedLearnings = learnings.map(l => l.replace(/\[.*?\]/g, '').trim()).filter(l => l.length > 0);
+  if (Array.isArray(responseData.items)) {
+    for (const item of responseData.items) {
+      if (item.learning) learnings.push(item.learning.trim());
+      if (item.learnings) learnings.push(...item.learnings.map(s => s.trim()));
+      if (item.url) urls.push(item.url.trim());
+    }
   }
 
+  const rawUrls = geminiResponseText.match(/https?:\/\/[^\s)\]]+/g) || [];
+  urls.push(...rawUrls);
 
-
-  // Extract citations from response text
-  const citationMatches = geminiResponseText.match(/\[\[\d+\]\]/g) || [];
-  const citations = citationMatches.map(match => ({
-    reference: match,
-    context: geminiResponseText.split(match)[1]?.split('.')[0] || '' // Get first sentence after citation
+  const citationMatches = geminiResponseText.match(/\[\[(.*?)\]\]/g) || [];
+  const citations = citationMatches.map(c => ({
+    reference: c,
+    context: ""
   }));
+
   return {
     analysis: '',
-    learnings: (sanitizedLearnings ?? learnings).slice(0, 10),
+    learnings: Array.from(new Set(learnings)).slice(0, 10),
     urls: Array.from(new Set(urls)),
     citations
   };
@@ -848,22 +804,18 @@ export function validateAcademicOutput(text: string): boolean {
   return citationDensity > 1.5 && recentSources > 3 && conflictDisclosures === 1;
 }
 
-// Update conductResearch to use real sources
 export async function conductResearch(
   query: string,
   depth: number = 3
 ): Promise<ResearchResult> {
   const splitter = new SemanticTextSplitter();
   const chunks = await splitter.splitText(query);
-  // Use depth to limit how many chunks we process in this pass
   const limitedChunks = chunks.slice(0, Math.max(1, depth));
-  // Batch model calls for all chunks
   const prompts = limitedChunks.map((chunk: string) => ({
     contents: [{ role: 'user', parts: [{ text: chunk }] }]
   }));
   const batch = await generateBatch(prompts);
   const results = await Promise.all(batch.map(b => b.response.text()));
-  // Firecrawl disabled in Gemini-only mode
   const firecrawlResponse = { data: [], metadata: { success: false, error: 'Firecrawl disabled' } } as SearchResponse;
   return {
     content: results.join('\n\n'),
@@ -872,7 +824,7 @@ export async function conductResearch(
     limitations: 'Current implementation focuses on text analysis only',
     citations: results.flatMap((r: string) =>
       (r.match(/\[\[\d+\]\]/g) || []).map((ref: string) => ({ reference: ref }))
-    ), // Extract citations from content
+    ),
     learnings: [],
     visitedUrls: [],
     firecrawlResults: firecrawlResponse,
@@ -880,7 +832,6 @@ export async function conductResearch(
   };
 }
 
-// Create proper empty ResearchResult objects
 const createEmptyResearchResult = (): ResearchResult => ({
   content: '',
   sources: [],
@@ -893,22 +844,18 @@ const createEmptyResearchResult = (): ResearchResult => ({
   analysis: ''
 });
 
-// Add type-safe firecrawl result handling
 interface FirecrawlResult {
   url?: string;
   markdown?: string | Promise<string>;
 }
 
-// Update the SearchResponse interface to include metadata
 interface SearchResponse {
   data: FirecrawlResult[];
-  metadata: { success: boolean; error: string }; // Add metadata property
+  metadata: { success: boolean; error: string };
 }
 
-// Type guard helpers
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
 
-// Then use in processFirecrawlData:
 const processFirecrawlData = (result: unknown): SearchResponse => {
   const dataRaw = isObject(result) && Array.isArray(result.data) ? (result.data as unknown[]) : [];
   const data = dataRaw.filter((item: unknown): item is FirecrawlResult => isObject(item) && typeof item.url === 'string');
